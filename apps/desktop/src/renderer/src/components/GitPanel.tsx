@@ -5,7 +5,7 @@ import { useGitPrefs } from '../prefs'
 import { useGitRepos, useGitReposStore } from '../git-repos'
 import { sendToAgent } from '../agent-bridge'
 import { conflictedFiles, rebaseConflictPrompt } from '../git-prompt'
-import { notify } from './Dialogs'
+import { confirmDialog, notify } from './Dialogs'
 import { GitIcon } from './GitIcons'
 import { GitLogPane } from './GitLogPane'
 import { BranchesView } from './GitBranches'
@@ -40,6 +40,15 @@ function RepoIcon(): React.JSX.Element {
 
 /** Runs a git operation with a busy label and a toast; the views refresh afterwards. */
 export type GitRun = (label: string, req: GitOpRequest, success?: string) => Promise<GitOpResult>
+
+/** A branch with an upstream and no commit the upstream lacks: Push has nothing to do. */
+export const nothingToPush = (s: GitStatus): boolean => !!s.upstream && s.ahead === 0
+
+/**
+ * A branch and its upstream with commits of their own each: the branch was rewritten (a pushed
+ * commit amended, a rebase) — a plain push is refused, it takes a force push.
+ */
+export const rewritten = (s: GitStatus): boolean => !!s.upstream && s.ahead > 0 && s.behind > 0
 
 /** The repository each project's Git panel shows (kept when the panel is moved or reopened). */
 const chosenRepo = new Map<string, string>()
@@ -140,6 +149,21 @@ export function GitPanel({
     [root, refresh]
   )
 
+  /** Push (git push): publishes a new branch; a rewritten one is force-pushed (with lease) once confirmed. */
+  const push = async (s: GitStatus): Promise<void> => {
+    if (!s.upstream) return void run('Publishing', { op: 'push' }, `Published ${s.branch}`)
+    if (!rewritten(s)) return void run('Pushing', { op: 'push' }, 'Pushed')
+    const ok = await confirmDialog(
+      'Force push?',
+      `${s.branch} and ${s.upstream} have diverged (↑${s.ahead} ↓${s.behind}): a commit was amended, or the branch rebased. ` +
+        `Force pushing replaces ${s.upstream} with ${s.branch} — refused if ${s.upstream} got commits not fetched yet (--force-with-lease). ` +
+        `If others pushed commits to it, rebase on ${s.upstream} instead.`,
+      'Force push',
+      true
+    )
+    if (ok) await run('Pushing', { op: 'push', force: true }, 'Force pushed')
+  }
+
   const changes = status?.files.length ?? 0
 
   // Where the repository is hosted: Pull request only for a supported host (GitHub, GitLab…).
@@ -235,8 +259,9 @@ export function GitPanel({
             </button>
           </span>
         )}
-        {/* Fetch first, then bringing other work in: Rebase (the default) or Pull, as the settings say. */}
-        {status && (
+        {/* Fetch first, then bringing other work in: Rebase (the default) or Pull, as the settings say.
+            Smart operations: no Fetch button (Rebase fetches first; Pull always does). */}
+        {status && !prefs.smartOps && (
           <button
             className="tool-button git-action"
             disabled={!!busy}
@@ -248,7 +273,7 @@ export function GitPanel({
           </button>
         )}
         {prefs.updateWith === 'rebase' && status && !status.rebasing && status.branch && (
-          <RebaseButton root={root} branches={branches} busy={!!busy} run={run} />
+          <RebaseButton root={root} branches={branches} busy={!!busy} run={run} fetchFirst={prefs.smartOps} />
         )}
         {status && (
           <>
@@ -257,8 +282,10 @@ export function GitPanel({
               // The push command of the settings (e.g. git review): whatever the upstream.
               <button
                 className="tool-button git-action"
-                disabled={!!busy || !status.branch}
-                title={`Push: ${prefs.pushCommand} (Git settings)`}
+                disabled={!!busy || !status.branch || nothingToPush(status)}
+                title={
+                  nothingToPush(status) ? `Nothing to push: ${status.branch} is not ahead of ${status.upstream}` : `Push: ${prefs.pushCommand} (Git settings)`
+                }
                 aria-label="Push"
                 onClick={() => void run('Pushing', { op: 'push' }, 'Pushed')}
               >
@@ -267,10 +294,18 @@ export function GitPanel({
             ) : (
               <button
                 className="tool-button git-action"
-                disabled={!!busy || !status.branch}
-                title={status.upstream ? 'Push to upstream' : 'Publish this branch to origin'}
+                disabled={!!busy || !status.branch || nothingToPush(status)}
+                title={
+                  !status.upstream
+                    ? 'Publish this branch to origin'
+                    : nothingToPush(status)
+                      ? `Nothing to push: ${status.branch} is not ahead of ${status.upstream}`
+                      : rewritten(status)
+                        ? `Force push (with lease): ${status.branch} was rewritten (a commit amended, a rebase) — it and ${status.upstream} have diverged`
+                        : 'Push to upstream'
+                }
                 aria-label={status.upstream ? 'Push' : 'Publish'}
-                onClick={() => void run('Pushing', { op: 'push' }, status.upstream ? 'Pushed' : `Published ${status.branch}`)}
+                onClick={() => void push(status)}
               >
                 <GitIcon name={status.upstream ? 'push' : 'publish'} />
               </button>

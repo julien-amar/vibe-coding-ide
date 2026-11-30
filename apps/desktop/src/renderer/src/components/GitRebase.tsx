@@ -126,8 +126,20 @@ function BranchSplitButton({
   )
 }
 
-/** Rebase the current branch on another (any other branch, local ones first). */
-export function RebaseButton({ root, branches, busy, run }: { root: string; branches: GitBranch[]; busy: boolean; run: GitRun }): React.JSX.Element | null {
+/** Rebase the current branch on another (any other branch, local ones first); `fetchFirst` (smart operations): the remotes fetched first. */
+export function RebaseButton({
+  root,
+  branches,
+  busy,
+  run,
+  fetchFirst = false
+}: {
+  root: string
+  branches: GitBranch[]
+  busy: boolean
+  run: GitRun
+  fetchFirst?: boolean
+}): React.JSX.Element | null {
   const choices = branches.filter((b) => !b.current).sort((a, b) => Number(a.remote) - Number(b.remote))
   if (choices.length === 0) return null
   return (
@@ -142,10 +154,10 @@ export function RebaseButton({ root, branches, busy, run }: { root: string; bran
       disabledTitle="No other branch to rebase on"
       describe={(b) =>
         b
-          ? { title: `Rebase the current branch on ${b}`, name: `Rebase on ${b}` }
-          : { title: 'Rebase the current branch on another (choose it)', name: 'Rebase' }
+          ? { title: `${fetchFirst ? 'Fetch, then rebase' : 'Rebase'} the current branch on ${b}`, name: `Rebase on ${b}` }
+          : { title: `${fetchFirst ? 'Fetch, then rebase' : 'Rebase'} the current branch on another (choose it)`, name: 'Rebase' }
       }
-      onRun={(b) => void run('Rebasing', { op: 'rebase', branch: b.name }, `Rebased on ${b.name}`)}
+      onRun={(b) => void run(fetchFirst ? 'Fetching and rebasing' : 'Rebasing', { op: 'rebase', branch: b.name, fetch: fetchFirst }, `Rebased on ${b.name}`)}
     />
   )
 }

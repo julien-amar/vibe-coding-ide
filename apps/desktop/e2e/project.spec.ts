@@ -403,6 +403,105 @@ test('Git settings: the toolbar rebases (default) or pulls; Pull: from a branch 
   await expect(pull.locator('.ref-badge')).toHaveText('side')
 })
 
+/** The demo repository's main pushed to a bare origin (its upstream); `other`: a clone of the origin, to push other work. */
+function withOrigin(): { origin: string; other: string; git: (dir: string, ...args: string[]) => string } {
+  const git = (dir: string, ...args: string[]): string => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  const origin = join(work, 'origin.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
+  git(repo, 'remote', 'add', 'origin', origin)
+  git(repo, 'push', '-q', '-u', 'origin', 'main')
+  const other = join(work, 'other')
+  execFileSync('git', ['clone', '-q', origin, other])
+  git(other, 'config', 'user.name', 'Other')
+  git(other, 'config', 'user.email', 'other@example.com')
+  return { origin, other, git }
+}
+
+test('Git settings: smart git operations — no Fetch button, Rebase fetches first', async () => {
+  const { page } = hub
+  const { other, git } = withOrigin()
+  // Other work on the origin, not fetched yet.
+  writeFileSync(join(other, 'other.txt'), 'other\n')
+  git(other, 'add', '.')
+  git(other, 'commit', '-q', '-m', 'Other work')
+  git(other, 'push', '-q')
+
+  const toolbar = gitPanel(page).locator('.git-toolbar')
+  await toolbar.locator('button[title="Refresh"]').click()
+  // Off (the default): Fetch, Rebase and Push each have their button.
+  await expect(toolbar.getByRole('button', { name: 'Fetch', exact: true })).toBeVisible()
+  await expect(toolbar.locator('.rebase-button')).toBeVisible()
+  await expect(toolbar.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+
+  await panel(page)
+    .locator('.pane', { has: page.locator('.git-panel') })
+    .getByRole('button', { name: 'Git settings' })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'Git settings' })
+  await dialog.getByRole('switch', { name: 'Smart git operations' }).click()
+  await page.keyboard.press('Escape')
+  await expect(toolbar.getByRole('button', { name: 'Fetch', exact: true })).toHaveCount(0)
+  await expect(toolbar.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+
+  // Rebase on origin/main: fetched first, so main gets the other work.
+  await toolbar.getByRole('button', { name: 'Choose the branch to rebase on' }).click()
+  await page.getByRole('listbox', { name: 'Rebase on' }).getByRole('option', { name: 'origin/main' }).click()
+  await expect.poll(() => git(repo, 'log', '--format=%s', '-1', 'main').trim()).toBe('Other work')
+})
+
+test('Push: nothing to push, disabled; enabled once a pushed commit is amended — then force-pushed (with lease) once confirmed', async () => {
+  const { page } = hub
+  const { origin, git } = withOrigin()
+  const toolbar = gitPanel(page).locator('.git-toolbar')
+  await toolbar.locator('button[title="Refresh"]').click()
+  const push = toolbar.getByRole('button', { name: 'Push', exact: true })
+  await expect(push).toBeDisabled()
+  await expect(push).toHaveAttribute('title', /Nothing to push/)
+
+  // Amend the last (pushed) commit from the Changes view.
+  writeFileSync(join(repo, 'README.md'), 'hello\nworld\namended\n')
+  await view(page, 'Changes')
+  const changes = gitPanel(page).locator('.changes-view')
+  await changes.locator('.link-button', { hasText: 'Stage all' }).click()
+  await expect(changes.locator('.file-row', { hasText: 'README.md' })).toHaveCount(1)
+  await changes.getByLabel('Amend last commit').check()
+  await expect(changes.locator('textarea')).toHaveValue('Rename login to auth')
+  await changes.locator('textarea').fill('Rename login to auth (amended)')
+  await changes.getByRole('button', { name: /^Amend/ }).click()
+  await expect.poll(() => git(repo, 'log', '--format=%s', '-1').trim()).toBe('Rename login to auth (amended)')
+
+  await expect(push).toBeEnabled()
+  await expect(push).toHaveAttribute('title', /Force push/)
+  await push.click()
+  await page.locator('.dialog button', { hasText: 'Force push' }).click()
+  await expect.poll(() => git(origin, 'log', '--format=%s', '-1', 'main').trim()).toBe('Rename login to auth (amended)')
+  await expect(push).toBeDisabled()
+})
+
+test('a long line of a diff: the colour of every line spans the whole scrolled width', async () => {
+  const { page } = hub
+  writeFileSync(join(repo, 'README.md'), `hello\nworld\n${'long '.repeat(200)}\n`)
+  await view(page, 'Changes')
+  const changes = gitPanel(page).locator('.changes-view')
+  await changes.locator('.file-row', { hasText: 'README.md' }).click()
+  const pre = changes.locator('pre.diff')
+  await expect(pre.locator('.diff-line.add')).toHaveCount(1)
+  await pre.evaluate((el) => (el.scrollLeft = el.scrollWidth))
+  const widths = await pre.evaluate((el) => ({
+    scroll: el.scrollWidth,
+    view: el.clientWidth,
+    lines: [...el.querySelectorAll<HTMLElement>('.diff-line')].map((l) => l.getBoundingClientRect().width)
+  }))
+  expect(widths.scroll).toBeGreaterThan(widths.view * 1.5)
+  // Every line (the added one, the context and hunk lines) as wide as the longest.
+  for (const w of widths.lines) expect(w).toBeCloseTo(widths.scroll, -1)
+  // The hunk's buttons are still in view, scrolled to the end.
+  const stage = pre.locator('.diff-line.hunk button', { hasText: 'Stage' })
+  const box = (await stage.boundingBox())!
+  const preBox = (await pre.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(preBox.x + preBox.width)
+})
+
 test('History: a rebase stopped on a conflict continues once it is resolved and staged', async () => {
   const { page } = hub
   const git = (...args: string[]): string => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })

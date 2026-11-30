@@ -56,7 +56,8 @@ function sanitizeGit(v: unknown): GitPrefs {
             .trim()
             .slice(0, 500)
         : DEFAULT_GIT_PREFS.pushCommand,
-    updateWith: g.updateWith === 'rebase' || g.updateWith === 'pull' ? g.updateWith : DEFAULT_GIT_PREFS.updateWith
+    updateWith: g.updateWith === 'rebase' || g.updateWith === 'pull' ? g.updateWith : DEFAULT_GIT_PREFS.updateWith,
+    smartOps: typeof g.smartOps === 'boolean' ? g.smartOps : DEFAULT_GIT_PREFS.smartOps
   }
 }
 

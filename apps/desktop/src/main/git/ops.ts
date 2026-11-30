@@ -166,6 +166,8 @@ export async function gitOp(root: string, req: GitOpRequest, prefs: GitPrefs = D
       case 'rebase': {
         // The branch's commits on top of another (local changes set aside meanwhile, then put back).
         const onto = await validBranch(root, req.branch)
+        // Smart operations: the remotes fetched first (rebasing on what they have now).
+        if (req.fetch) await git(root, ['fetch', '--all', '--prune'], NETWORK)
         const out = await git(root, ['rebase', '--autostash', onto], { timeout: 120000, env: NO_EDITOR })
         return { ok: true, text: out }
       }
@@ -212,7 +214,8 @@ export async function gitOp(root: string, req: GitOpRequest, prefs: GitPrefs = D
         }
         const status = await gitStatus(root)
         // First push of a branch: publish it and set its upstream.
-        const args = status.upstream ? ['push'] : ['push', '--set-upstream', 'origin', 'HEAD']
+        // A rewritten branch (amended, rebased): forced, unless its upstream has commits not fetched yet.
+        const args = status.upstream ? ['push', ...(req.force ? ['--force-with-lease'] : [])] : ['push', '--set-upstream', 'origin', 'HEAD']
         await git(root, args, NETWORK)
         return { ok: true }
       }

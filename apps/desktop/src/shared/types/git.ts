@@ -138,7 +138,10 @@ export interface GitOpRequest {
   start?: string
   checkout?: boolean
   remote?: boolean
+  /** deleteBranch: even unmerged; removeWorktree: with changes; push: --force-with-lease (a rewritten branch). */
   force?: boolean
+  /** rebase: fetch every remote first. */
+  fetch?: boolean
   /** commitFiles / commitDiff: the commit, and the parent to compare with (none = root commit). */
   hash?: string
   parent?: string

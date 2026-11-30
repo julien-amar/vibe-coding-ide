@@ -341,6 +341,11 @@ button:disabled {
   font-size: 12px;
   line-height: 18px;
   background: var(--terminal-bg);
+  /* One column as wide as the longest line (at least the diff's width): every line's colour spans
+     the whole scrolled width, not only the part first in view. */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  align-content: start;
 }
 
 .diff-line {

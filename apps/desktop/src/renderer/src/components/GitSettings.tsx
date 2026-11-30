@@ -94,6 +94,15 @@ export function GitSettings({ prefs, onClose }: { prefs: GitPrefs; onClose: () =
               </select>
             </label>
           </div>
+          <div className="settings-row">
+            <span className="settings-row-text">
+              <span className="settings-row-name">Smart git operations</span>
+              <span className="settings-row-help">
+                Only the branch update button (Rebase or Pull) and Push in the toolbar: Rebase fetches the remotes first. Off: Fetch has its own button.
+              </span>
+            </span>
+            <Switch checked={prefs.smartOps} onChange={(on) => save({ smartOps: on })} label="Smart git operations" />
+          </div>
         </section>
 
         <section className="settings-section">

@@ -367,3 +367,76 @@ describe('where a repository is hosted', () => {
     expect((await gitOp(dir, { op: 'remoteHost' })).host).toBeUndefined()
   })
 })
+
+describe('smart operations, and a rewritten branch pushed', () => {
+  /** A clone of a bare origin (main pushed), and a second clone pushing other work to the origin. */
+  function clones(): { mine: string; other: string; origin: string; in: (dir: string, ...args: string[]) => string } {
+    const at = (dir: string, ...args: string[]): string => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+    const dir = mkdtempSync(join(base, 'remote-'))
+    const origin = join(dir, 'origin.git')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
+    const mine = join(dir, 'mine')
+    const other = join(dir, 'other')
+    for (const d of [mine, other]) {
+      mkdirSync(d)
+      at(d, 'init', '-q', '-b', 'main')
+      at(d, 'config', 'user.name', 'Test User')
+      at(d, 'config', 'user.email', 'test@example.com')
+      at(d, 'config', 'core.autocrlf', 'false')
+      at(d, 'remote', 'add', 'origin', origin)
+    }
+    writeFileSync(join(mine, 'a.txt'), 'a\n')
+    at(mine, 'add', '.')
+    at(mine, 'commit', '-q', '-m', 'First')
+    at(mine, 'push', '-q', '-u', 'origin', 'main')
+    at(other, 'pull', '-q', 'origin', 'main')
+    return { mine, other, origin, in: at }
+  }
+
+  it('rebases on a remote branch after fetching it (fetch: true); without it, on what was fetched before', async () => {
+    const r = clones()
+    writeFileSync(join(r.other, 'b.txt'), 'b\n')
+    r.in(r.other, 'add', '.')
+    r.in(r.other, 'commit', '-q', '-m', 'Other work')
+    r.in(r.other, 'push', '-q', 'origin', 'main')
+    writeFileSync(join(r.mine, 'c.txt'), 'c\n')
+    r.in(r.mine, 'add', '.')
+    r.in(r.mine, 'commit', '-q', '-m', 'My work')
+
+    // Not fetched: origin/main is still "First", nothing to rebase on.
+    expect((await gitOp(r.mine, { op: 'rebase', branch: 'origin/main' })).ok).toBe(true)
+    expect(r.in(r.mine, 'log', '--format=%s').trim().split('\n')).toEqual(['My work', 'First'])
+    // Fetched first: my work on top of the other one.
+    expect((await gitOp(r.mine, { op: 'rebase', branch: 'origin/main', fetch: true })).ok).toBe(true)
+    expect(r.in(r.mine, 'log', '--format=%s').trim().split('\n')).toEqual(['My work', 'Other work', 'First'])
+  })
+
+  it('an amended pushed commit: diverged (ahead and behind); a plain push is refused, a forced one (with lease) replaces it', async () => {
+    const r = clones()
+    let status = (await gitOp(r.mine, { op: 'status' })).status!
+    expect([status.ahead, status.behind]).toEqual([0, 0])
+
+    writeFileSync(join(r.mine, 'a.txt'), 'a, amended\n')
+    expect((await gitOp(r.mine, { op: 'stage', paths: ['a.txt'] })).ok).toBe(true)
+    expect((await gitOp(r.mine, { op: 'commit', message: 'First (amended)', amend: true })).ok).toBe(true)
+    status = (await gitOp(r.mine, { op: 'status' })).status!
+    expect([status.ahead, status.behind]).toEqual([1, 1])
+
+    expect((await gitOp(r.mine, { op: 'push' })).ok).toBe(false)
+    expect((await gitOp(r.mine, { op: 'push', force: true })).ok).toBe(true)
+    expect(r.in(r.origin, 'log', '--format=%s', 'main').trim()).toBe('First (amended)')
+    status = (await gitOp(r.mine, { op: 'status' })).status!
+    expect([status.ahead, status.behind]).toEqual([0, 0])
+
+    // The lease: the origin got a commit not fetched here — a forced push is refused too.
+    writeFileSync(join(r.other, 'b.txt'), 'b\n')
+    r.in(r.other, 'fetch', '-q', 'origin')
+    r.in(r.other, 'reset', '-q', '--hard', 'origin/main')
+    r.in(r.other, 'add', '.')
+    r.in(r.other, 'commit', '-q', '-m', 'Other work')
+    r.in(r.other, 'push', '-q', 'origin', 'main')
+    r.in(r.mine, 'commit', '-q', '--amend', '-m', 'First (amended twice)')
+    expect((await gitOp(r.mine, { op: 'push', force: true })).ok).toBe(false)
+    expect(r.in(r.origin, 'log', '--format=%s', '-1', 'main').trim()).toBe('Other work')
+  })
+})

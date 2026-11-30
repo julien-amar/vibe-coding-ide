@@ -41,6 +41,11 @@ export interface GitPrefs {
   pushCommand: string
   /** The toolbar's button bringing other work into the current branch: Rebase (on a branch) or Pull (from one). */
   updateWith: 'rebase' | 'pull'
+  /**
+   * Smart git operations: the toolbar has only the branch update button (Rebase / Pull) and Push —
+   * no Fetch button: Rebase fetches first. Off: Fetch, Rebase / Pull and Push, each on its own.
+   */
+  smartOps: boolean
 }
 
 /** Containers tab options (its ⚙ dialog). */
