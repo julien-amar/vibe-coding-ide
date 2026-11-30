@@ -520,7 +520,9 @@ test('History: a rebase stopped on a conflict continues once it is resolved and 
   // The panel up to date (main checked out, the new commits shown) before clicking.
   await expect(gitPanel(page).locator('.git-subject', { hasText: 'Main adds shared.txt' })).toBeVisible()
   await expect(toolbar.locator('.ref-badge.head')).toHaveText('main')
-  await toolbar.locator('.rebase-button .split-main').click()
+  // The branches reloaded (base-work among them) before choosing: with only feature/login known,
+  // the main part would rebase on it at once (flaky on CI). The ▾ lists the branches loaded.
+  await toolbar.getByRole('button', { name: 'Choose the branch to rebase on' }).click()
   await page.getByRole('listbox', { name: 'Rebase on' }).getByRole('option', { name: 'base-work' }).click()
   const rebasing = toolbar.locator('.git-rebasing')
   await expect(rebasing).toContainText('Rebasing')
